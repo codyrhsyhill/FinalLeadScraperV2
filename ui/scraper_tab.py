@@ -52,6 +52,7 @@ class ScraperTab(QWidget):
         self._map_timer.timeout.connect(self._redraw_now)
 
         self._build_ui()
+        self.apply_palette_styles()
 
     def _build_ui(self):
         lay = QVBoxLayout(self)
@@ -117,6 +118,81 @@ class ScraperTab(QWidget):
 
         # Initial map render
         self._render_map(None, None, 0, [], [])
+
+    def apply_palette_styles(self, dark_mode: Optional[bool] = None):
+        try:
+            pal = self.palette()
+            bg = pal.color(self.backgroundRole())
+            if dark_mode is None:
+                dark_mode = bg.lightness() < 140
+        except Exception:
+            dark_mode = False if dark_mode is None else dark_mode
+
+        if dark_mode:
+            style = "\n".join([
+                "QWidget { color: #f5f8ff; background-color: #05060c; }",
+                "QLabel { color: #f5f8ff; font-weight: 600; }",
+                "QLineEdit, QDoubleSpinBox {",
+                "  color: #fdfcff;",
+                "  background-color: #141c2b;",
+                "  border: 1px solid #3759ff;",
+                "  padding: 8px;",
+                "  border-radius: 6px;",
+                "  font-weight: 600;",
+                "  selection-background-color: #6ea2ff;",
+                "  selection-color: #0b101a;",
+                "}",
+                "QLineEdit::placeholder { color: #9fb4d9; }",
+                "QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {",
+                "  background-color: #1f2740; border: 1px solid #4b6bff;",
+                "}",
+                "QPushButton {",
+                "  color: #0e1520;",
+                "  background-color: #9fc4ff;",
+                "  border: 1px solid #b7d4ff;",
+                "  padding: 7px 18px;",
+                "  border-radius: 8px;",
+                "  font-weight: 700;",
+                "}",
+                "QPushButton:hover { background-color: #b3d2ff; }",
+                "QPushButton:pressed { background-color: #82adf5; color: #041224; }",
+                "QPushButton:disabled { color: #7f8aa4; background-color: #1a2233; border-color: #2a3a55; }",
+                "QCheckBox { color: #f5f8ff; font-weight: 600; }",
+                "QProgressBar { color: #0e1520; background-color: #121a2a; border: 1px solid #2c4370; }",
+                "QProgressBar::chunk { background-color: #9fc4ff; }",
+                "QLineEdit[readOnly=\"true\"] { color: #fdfcff; background-color: #162032; border-color: #4162ff; font-weight: 600; }",
+            ])
+        else:
+            style = "\n".join([
+                "QWidget { color: #101010; }",
+                "QLabel { color: #111111; }",
+                "QLineEdit, QDoubleSpinBox {",
+                "  color: #000000;",
+                "  background-color: #ffffff;",
+                "  border: 1px solid #b5b5b5;",
+                "  padding: 6px;",
+                "  border-radius: 4px;",
+                "  selection-background-color: #4a8ad4;",
+                "  selection-color: #ffffff;",
+                "}",
+                "QLineEdit::placeholder { color: #555555; }",
+                "QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {",
+                "  background-color: #f1f1f1; border: 1px solid #cfcfcf;",
+                "}",
+                "QPushButton {",
+                "  color: #000000;",
+                "  background-color: #f3f3f3;",
+                "  border: 1px solid #b0b0b0;",
+                "  padding: 6px 14px;",
+                "  border-radius: 4px;",
+                "}",
+                "QPushButton:hover { background-color: #e3e3e3; }",
+                "QPushButton:pressed { background-color: #d5d5d5; }",
+                "QPushButton:disabled { color: #7a7a7a; background-color: #f7f7f7; border-color: #d7d7d7; }",
+                "QCheckBox { color: #111111; }",
+            ])
+
+        self.setStyleSheet(style)
 
     # ===== public hooks from app (called on UI thread) =====
     def add_marker(self, L: Dict[str, Any]):

@@ -3,7 +3,7 @@ import sys
 import threading
 from typing import Dict, Any
 
-from PyQt5.QtCore import QTimer
+from PyQt5.QtCore import Qt, QThread, QTimer, QObject, pyqtSlot, pyqtSignal
 from PyQt5.QtWidgets import QApplication
 
 from ui.main_window import MainWindow
@@ -12,11 +12,37 @@ from controllers.chat_controller import ChatController
 from utils.config import load_config, save_config
 
 
+class _UiInvoker(QObject):
+    callRequested = pyqtSignal(object, object, object)
+
+    def __init__(self):
+        super().__init__()
+        self.callRequested.connect(self._invoke, Qt.QueuedConnection)
+
+    @pyqtSlot(object, object, object)
+    def _invoke(self, fn, args, kwargs):
+        try:
+            fn(*args, **kwargs)
+        except Exception as exc:
+            print(f"[UI INVOKE ERROR] {exc}")
+
+
 class LeadScraperApp:
     def __init__(self):
         # ---- App + config ----
         self.cfg = load_config()
+        self.cfg.setdefault("prefs", {})
+        if "dark_mode" not in self.cfg["prefs"]:
+            # Default to the black + purple theme unless a preference exists
+            self.cfg["prefs"]["dark_mode"] = True
         self.app = QApplication(sys.argv)
+
+        # Marshal worker thread callbacks safely onto the Qt event loop
+        self._invoker = _UiInvoker()
+        try:
+            self._invoker.moveToThread(self.app.thread())
+        except Exception:
+            pass
 
         # Internal state
         self._ui_ready = False
@@ -36,6 +62,7 @@ class LeadScraperApp:
             on_lead=self._on_lead_ready,
             on_done=self._on_done,
             progress_cb=self._on_progress,
+            asset_cb=self.chat.generate_assets,
         )
 
         # ---- Main Window / Tabs ----
@@ -46,9 +73,11 @@ class LeadScraperApp:
             ignore_cb=self._ignore_selected,
             export_cb=self._export,
             mark_seen_cb=self._mark_seen,
+            rate_cb=self._rate_selected,
             train_cb=self._train_ai,
             summarize_cb=self._summarize_ai,
             chat_cb=self.chat.ask,
+            load_notes_cb=self.chat.get_notes,
             status_cb=self.status,
             prefs=self.cfg.get("prefs", {}),
         )
@@ -57,7 +86,31 @@ class LeadScraperApp:
     # ----------------- utilities -----------------
     def _invoke_on_ui(self, fn, *args, **kwargs):
         """Ensure UI changes happen on the Qt main thread."""
-        QTimer.singleShot(0, lambda: fn(*args, **kwargs))
+
+        def caller():
+            try:
+                fn(*args, **kwargs)
+            except Exception as exc:
+                print(f"[UI INVOKE ERROR] {exc}")
+
+        if not self._ui_ready:
+            caller()
+            return
+
+        current = QThread.currentThread()
+        target_thread = getattr(self.app, "thread", lambda: None)()
+        if target_thread is None or current == target_thread:
+            caller()
+            return
+
+        try:
+            self._invoker.callRequested.emit(fn, args, kwargs)
+        except Exception as exc:
+            print(f"[UI INVOKE ERROR] {exc}")
+            try:
+                QTimer.singleShot(0, lambda: caller())
+            except Exception:
+                caller()
 
     # ----------------- UI callbacks -----------------
     def _start_scraping(self, query: str, location: str, radius_m: int, use_osm: bool, use_google: bool):
@@ -150,6 +203,16 @@ class LeadScraperApp:
         L["seen"] = True
         self._invoke_on_ui(self.window.results_tab._refresh_table)
 
+    def _rate_selected(self, L: Dict[str, Any], rating: int):
+        if not L:
+            return
+        try:
+            self.scraper.record_feedback(L, rating)
+        except Exception as exc:
+            print(f"[TRAINING FEEDBACK ERROR] {exc}")
+        L["user_rating"] = rating
+        self._invoke_on_ui(self.window.results_tab._refresh_table)
+
     def _export(self):
         pass
 
@@ -158,7 +221,7 @@ class LeadScraperApp:
         return self.chat.train(notes)
 
     def _summarize_ai(self) -> str:
-        return self.chat.summarize()
+        return self.chat.summary()
 
     # ----------------- app run -----------------
     def run(self):
