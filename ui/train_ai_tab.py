@@ -2,14 +2,24 @@
 from typing import Callable
 from PyQt5.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QTextEdit, QLineEdit, QPushButton, QLabel
 
+
 class TrainAITab(QWidget):
-    def __init__(self, train_cb: Callable[[str], str], summarize_cb: Callable[[], str], chat_cb: Callable[[str], str], status_cb=lambda s: None):
+    def __init__(
+        self,
+        train_cb: Callable[[str], str],
+        summarize_cb: Callable[[], str],
+        chat_cb: Callable[[str], str],
+        status_cb: Callable[[str], None] = lambda s: None,
+        load_notes_cb: Callable[[], str] = lambda: "",
+    ):
         super().__init__()
         self._train = train_cb
         self._summ = summarize_cb
         self._chat = chat_cb
         self._status = status_cb
+        self._load_notes = load_notes_cb
         self._build_ui()
+        self._hydrate_notes()
 
     def _build_ui(self):
         lay = QVBoxLayout(self)
@@ -26,7 +36,7 @@ class TrainAITab(QWidget):
 
         lay.addWidget(QLabel("Ask the AI"))
         self.txt_prompt = QLineEdit()
-        self.btn_ask = QPushButton("Ask")   # renamed
+        self.btn_ask = QPushButton("Ask")
         self.btn_ask.clicked.connect(self._do_ask)
         row2 = QHBoxLayout(); row2.addWidget(self.txt_prompt, 1); row2.addWidget(self.btn_ask)
         lay.addLayout(row2)
@@ -34,6 +44,15 @@ class TrainAITab(QWidget):
         lay.addWidget(QLabel("Output"))
         self.txt_out = QTextEdit(); self.txt_out.setReadOnly(True)
         lay.addWidget(self.txt_out, 3)
+
+    def _hydrate_notes(self):
+        try:
+            existing = self._load_notes() or ""
+        except Exception as exc:
+            existing = ""
+            self._status(f"[TRAIN TAB] Load notes failed: {exc}")
+        if existing:
+            self.txt_notes.setPlainText(existing)
 
     def _do_train(self):
         notes = self.txt_notes.toPlainText().strip()
@@ -59,7 +78,10 @@ class TrainAITab(QWidget):
             return
         try:
             resp = self._chat(prompt)
-            self.txt_out.append(f"> {prompt}\n{resp}\n")
+            if resp:
+                self.txt_out.append(f"> {prompt}\n{resp}\n")
+            else:
+                self.txt_out.append(f"> {prompt}\n(no response from provider)\n")
             self.txt_prompt.clear()
         except Exception as e:
             self.txt_out.append(f"[Chat error] {e}")

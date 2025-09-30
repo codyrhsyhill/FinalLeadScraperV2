@@ -2,9 +2,13 @@
 import math
 import re
 import time
+from functools import lru_cache
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
 import requests
-from typing import List, Dict, Any, Callable, Tuple, Set, Optional
 from geopy.geocoders import Nominatim
+
+from utils.cache import load_json_cache, store_json_cache, prune_json_cache
 
 OVERPASS_ENDPOINTS = [
     "https://overpass-api.de/api/interpreter",
@@ -14,8 +18,12 @@ OVERPASS_ENDPOINTS = [
     "https://overpass.openstreetmap.ru/api/interpreter",
 ]
 UA = {"User-Agent": "LeadScraperV2/1.7 (OSM)"}
+CACHE_NAMESPACE = "osm"
+CACHE_TTL_SECONDS = 60 * 60 * 24
+PRUNE_TTL_SECONDS = CACHE_TTL_SECONDS * 2
 
 
+@lru_cache(maxsize=128)
 def _coords(location: str) -> Optional[Tuple[float, float]]:
     txt = (location or "").strip()
     if "," in txt:
@@ -170,7 +178,7 @@ def _dedupe(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for r in rows:
         try:
-            k = f"{(r.get('name') or '').lower()}|{round(float(r.get('lat',0)),6)}|{round(float(r.get('lon',0)),6)}"
+            k = f"{(r.get('name') or '').lower()}|{round(float(r.get('lat', 0)), 6)}|{round(float(r.get('lon', 0)), 6)}"
         except Exception:
             k = (r.get('name') or '').lower()
         if k in seen:
@@ -235,7 +243,7 @@ def search_osm(
     yield_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
     stop_evt=None,
 ) -> List[Dict[str, Any]]:
-    pos = _coords(location)
+    pos = _coords(location or "")
     if not pos:
         status_cb("[OSM] Geocoding failed.")
         return []
@@ -243,6 +251,31 @@ def search_osm(
     lat, lon = pos
     miles = int(radius_m / 1609.344)
     status_cb(f"[OSM] Searching '{query}' within {miles} miles...")
+
+    try:
+        prune_json_cache(CACHE_NAMESPACE, PRUNE_TTL_SECONDS)
+    except Exception:
+        pass
+
+    cache_key = {
+        "query": (query or "").strip().lower(),
+        "lat": round(lat, 4),
+        "lon": round(lon, 4),
+        "radius_m": int(radius_m),
+    }
+    cached_rows = load_json_cache(CACHE_NAMESPACE, cache_key, CACHE_TTL_SECONDS)
+    if cached_rows:
+        status_cb(f"[OSM] Cache hit — returning {len(cached_rows)} cached places.")
+        leads = [dict(row) for row in cached_rows if isinstance(row, dict)]
+        if yield_cb:
+            for lead in leads:
+                if stop_evt and stop_evt.is_set():
+                    break
+                try:
+                    yield_cb(dict(lead))
+                except Exception:
+                    pass
+        return leads
 
     # Time-box Overpass
     deadline_s = time.time() + 8.0
@@ -326,4 +359,8 @@ def search_osm(
         status_cb("[OSM] No mapped results in OSM for this radius.")
     else:
         status_cb(f"[OSM] Found {len(leads)} places.")
+        try:
+            store_json_cache(CACHE_NAMESPACE, cache_key, leads)
+        except Exception:
+            pass
     return leads

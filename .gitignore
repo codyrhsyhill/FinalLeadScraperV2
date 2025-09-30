@@ -17,6 +17,7 @@ exports/
 results/
 seen_cache.json
 logs/
+cache/
 
 # Editors/OS
 .DS_Store

@@ -1,12 +1,15 @@
 # scrapers/google_scraper.py
 import time
+from functools import lru_cache
+from typing import Any, Callable, Dict, List, Optional, Set
+
 import requests
-from typing import List, Dict, Any, Callable, Optional, Set
 from geopy.geocoders import Nominatim
 
 UA = {"User-Agent": "LeadScraperV2/1.0 (GooglePlaces client)"}
 
 
+@lru_cache(maxsize=128)
 def _coords(location: str):
     txt = (location or "").strip()
     if "," in txt:
@@ -45,6 +48,16 @@ def _lead_from_place(p: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _describe_status(api_status: str) -> str:
+    mapping = {
+        "ZERO_RESULTS": "No results for this query.",
+        "OVER_QUERY_LIMIT": "Quota exceeded for Google Places API.",
+        "REQUEST_DENIED": "Request denied by Google Places API.",
+        "INVALID_REQUEST": "Invalid request for Google Places API.",
+    }
+    return mapping.get(api_status, api_status or "Unknown error")
+
+
 def search_google(
     query: str,
     location: str,
@@ -81,12 +94,28 @@ def search_google(
     while True:
         if stop_evt and stop_evt.is_set():
             break
-        r = requests.get(url, params=params, headers=UA, timeout=20)
-        r.raise_for_status()
-        data = r.json()
+        try:
+            r = requests.get(url, params=params, headers=UA, timeout=20)
+            r.raise_for_status()
+            data = r.json()
+        except requests.RequestException as exc:
+            status_cb(f"[GOOGLE] HTTP error: {exc}")
+            break
+        except ValueError as exc:
+            status_cb(f"[GOOGLE] Failed to parse response JSON: {exc}")
+            break
+
+        api_status = data.get("status")
+        if api_status and api_status != "OK":
+            status_cb(f"[GOOGLE] API status {api_status}: {_describe_status(api_status)}")
+            if api_status in {"OVER_QUERY_LIMIT", "REQUEST_DENIED", "INVALID_REQUEST"}:
+                break
+            if api_status == "ZERO_RESULTS":
+                break
+
         results = data.get("results") or []
         page += 1
-        status_cb(f"[GOOGLE] Page {page}...")
+        status_cb(f"[GOOGLE] Page {page} → {len(results)} results")
 
         for p in results:
             if stop_evt and stop_evt.is_set():
